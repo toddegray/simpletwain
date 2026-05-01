@@ -1,8 +1,6 @@
 # SimpleTwain
 
-A modern, MIT-licensed C# wrapper around TWAIN — a free replacement for PixTools, Kofax VRS, and the long tail of dead commercial scanning libraries.
-
-One NuGet, one API, async/await native, x64-friendly. From `dotnet add package` to a working scan in under 30 minutes.
+A small, MIT-licensed C# wrapper around TWAIN. Async/await native, multi-targets `net48 / net6.0-windows / net8.0-windows`, ships an embedded 32-bit host so x64 consumers can drive 32-bit TWAIN drivers without bitness contortions.
 
 ```csharp
 await using var session = await TwainSession.CreateAsync();
@@ -16,34 +14,29 @@ foreach (var page in result.Pages)
     File.WriteAllBytes($"page_{page.PageNumber}.bmp", page.ImageData.ToArray());
 ```
 
-That's the whole API. Eleven public types. The full surface is in [`src/SimpleTwain/PublicApi.cs`](src/SimpleTwain/PublicApi.cs).
+The full public API is eleven types in [`src/SimpleTwain/PublicApi.cs`](src/SimpleTwain/PublicApi.cs).
 
 ---
 
-## Why this exists
+## Scope
 
-If you're maintaining a .NET app that calls a commercial TWAIN library, you're probably hitting one of these:
+SimpleTwain enumerates TWAIN scanners, drives a scan, and gives you the resulting image bytes. That's it. It does **not** do:
 
-- **PixTools / Kofax VRS** is unmaintained, x86-only, and license-locked.
-- **Atalasoft** got bought, then discontinued.
-- **Dynamic .NET TWAIN** is fine but not free.
-- The **TWAIN Working Group's reference C++ DSM** is hard to use from .NET and has its own bugs.
+- Image cleanup (deskew, despeckle, blank-page detection, auto-rotate, dropout). For that you want a dedicated image-enhancement library.
+- OCR, barcode reading, patch-code detection.
+- WIA. Different API, possibly a sister library later.
+- Linux, macOS. Windows-only.
+- ICAP / TWAIN Direct.
 
-SimpleTwain is intentionally narrow. It does the 80% that real apps need: enumerate scanners, scan pages, get bytes back. It deliberately doesn't do image cleanup, OCR, barcode reading, or patch-code detection — those are different libraries.
+If you need any of the above, this isn't your library.
 
 ## Status
 
-**v0.1 — working software, frozen public API.** End-to-end scanning verified against the TWAIN Working Group's Sample DS:
+**v0.1.** Public API is frozen. Scanning has been verified end-to-end against the TWAIN Working Group's Sample DS, producing a real 1700×2200 24-bit BMP through the full pipeline (consumer process → spawned 32-bit host → managed DSM → vendor `DS_Entry` → file transfer → memory-mapped delivery → consumer file write). 38 unit tests pass, including 8 end-to-end tests that drive a real spawned host process.
 
-```
-Found 1 scanner(s):
-  - TWAIN2 FreeImage Software Scanner [TWAIN Working Group, driver 2.1, default]
-Scanning 1 page(s) (Color, 200 DPI, duplex)...
-Scanned 1 page(s) in 4.89s.
-  -> ./scans/page_001F.bmp (1700x2200 @ 200 DPI, 11220054 bytes)
-```
+It hasn't been tested against production hardware (e.g. Fujitsu fi-series, Canon DR-series, Brother MFC). The protocol code is the same code that worked against the Sample DS, so the path is plausible — but I can't claim it's been driven against a real flatbed/feeder yet.
 
-The image-rendering pipeline is exercised by 38 unit tests including 8 end-to-end tests that drive a real spawned 32-bit host process from x64 .NET 8.
+There is no NuGet package yet. Build from source.
 
 ## Hello, world
 
@@ -63,7 +56,7 @@ var result = await session.ScanAsync(new ScanRequest
     Resolution = 300,
     Duplex = true,
     MaxPages = 50,
-    OwnerHwnd = Handle,                          // for Z-order under Citrix
+    OwnerHwnd = Handle,
 });
 
 foreach (var page in result.Pages)
@@ -72,13 +65,11 @@ foreach (var page in result.Pages)
         page.ImageData.ToArray());
 ```
 
-For very large jobs, stream pages instead of buffering them all:
+For very large jobs, stream pages instead of buffering them all in memory:
 
 ```csharp
 await foreach (var page in session.ScanStreamAsync(request, ct))
-{
     await SaveToDisk(page);
-}
 ```
 
 ## Architecture
@@ -86,7 +77,7 @@ await foreach (var page in session.ScanStreamAsync(request, ct))
 ```
 ┌──────────────────────────────────────────┐
 │ Consumer App (AnyCPU or x64)             │
-│   SimpleTwain.dll  (one NuGet)           │
+│   SimpleTwain.dll                        │
 │         │                                │
 │         ▼                                │
 │   TwainSession ─── IBridge ──┐           │
@@ -108,9 +99,9 @@ await foreach (var page in session.ScanStreamAsync(request, ct))
         │     ├─ pre-loads each *.ds with      │
         │     │  LOAD_WITH_ALTERED_SEARCH_PATH │
         │     ├─ calls DS_Entry directly       │
-        │     │  (bypasses the system DSM,     │
-        │     │  whose enumeration is broken   │
-        │     │  on many machines)             │
+        │     │  (skips the system DSM, whose  │
+        │     │  enumeration is unreliable on  │
+        │     │  some installs)                │
         │     └─ registers DAT_ENTRYPOINT      │
         │         │                            │
         │         ▼                            │
@@ -118,60 +109,58 @@ await foreach (var page in session.ScanStreamAsync(request, ct))
         └──────────────────────────────────────┘
 ```
 
-### Why an out-of-process 32-bit host
+### Why the out-of-process 32-bit host
 
-1. **Many vendor TWAIN drivers ship x86-only DLLs** that cannot be loaded into an x64 process. SimpleTwain's `OutOfProcessX86` mode hides the bitness mismatch from the consumer.
-2. **TWAIN drivers are unstable.** A driver crash kills the host process, not your app. The library raises `TwainHostException` and the consumer can retry.
-3. **Qt-based DSes** (e.g. the TWAIN Working Group's Sample DS) misbehave in non-Qt x64 hosts because their WndProc state assumes Qt's message filter is installed. The 32-bit Qt 4 build is unaffected, so the x86 host route is the safe default.
+1. **x86-only drivers exist.** Some vendor TWAIN drivers ship 32-bit DLLs that cannot be loaded into an x64 process. The 32-bit host hides the bitness mismatch from the consumer.
+2. **Crash isolation.** A driver crash kills the host process; the consumer raises `TwainHostException` and can retry.
+3. **Qt-based DSes.** The TWAIN Working Group Sample DS uses Qt 4 internally. From a non-Qt x64 host its WndProc dereferences uninitialized state and the process AVs. The 32-bit Qt 4 build doesn't hit the same path. Driving Qt-based DSes through the x86 host is the path that actually works in this codebase.
 
-By default `TwainHostMode.Auto`:
-
-- **x64 consumer** → spawns the 32-bit host. This is the new default and the path validated against real hardware.
-- **x86 consumer** → in-process (no IPC overhead).
-- **synthetic mode** → in-process regardless.
+`TwainHostMode.Auto` defaults to:
+- **x64 consumer** → `OutOfProcessX86` (the validated path).
+- **x86 consumer** → `InProcess`.
+- **synthetic mode** → `InProcess`.
 
 `TwainHostMode.InProcess` is still available as an explicit opt-in for x64 consumers who know their target driver is well-behaved.
 
-### Why a managed DSM bypass
+### Why a managed DSM
 
-The system DSM (`twaindsm.dll` on x64, `twain_32.dll` on x86) is supposed to enumerate TWAIN data sources and forward calls to them. It's also notoriously unreliable. On the test machine, the 64-bit DSM successfully *loaded* the Sample DS but failed `MSG_GETFIRST` because of an internal `DS_Entry is null` bug in its enumeration path — making the scanner invisible to every TWAIN consumer on the machine.
+The system DSM (`twaindsm.dll` on x64, `twain_32.dll` on x86) enumerates TWAIN data sources and forwards calls to them. On the dev machine where I built this, the 64-bit system DSM successfully *loaded* the Sample DS but failed `MSG_GETFIRST` because its internal table recorded `DS_Entry` as null — making the scanner invisible to every TWAIN consumer on that machine.
 
-[`ManagedTwainDsm`](src/SimpleTwain.Native/ManagedTwainDsm.cs) is a managed reimplementation of the DSM that:
+[`ManagedTwainDsm`](src/SimpleTwain.Native/ManagedTwainDsm.cs) is a managed reimplementation of the DSM:
 
 1. Walks `%WINDIR%\twain_64\<vendor>\*.ds` (or twain_32 for the 32-bit host).
-2. Pre-loads each `.ds` with `LoadLibraryEx(LOAD_WITH_ALTERED_SEARCH_PATH)` so the DS's vendor dependencies (Qt, FreeImage, custom DLLs) resolve.
+2. Pre-loads each `.ds` with `LoadLibraryEx(LOAD_WITH_ALTERED_SEARCH_PATH)` so the DS's vendor-bundled dependencies (Qt, FreeImage, custom DLLs) resolve.
 3. Calls `DS_Entry` directly for both enumeration and operation.
-4. Registers `DAT_ENTRYPOINT` callbacks at OpenDS time per the TWAIN 2.x spec.
-5. Marshals destination identities into the data parameter for OPENDS / CLOSEDS.
+4. Registers `DAT_ENTRYPOINT` callbacks at `OpenDS` time per the TWAIN 2.x spec.
+5. Marshals destination identities into the data parameter for `OpenDS` / `CloseDS`.
 
-It's a drop-in replacement for the system DSM (same `ITwainDsm` interface) and works on every machine I've tested — including the broken-DSM one.
+It uses the same `ITwainDsm` interface as the system-DSM wrapper, so the engine doesn't care which is in use.
 
 ## Synthetic mode
 
-SimpleTwain ships a synthetic scanner so you can integrate without hardware. Set `TwainSessionOptions.UseSyntheticScanner = true` and the session emits real BMP bytes (with a hand-rolled 24-bit BMP encoder) through the full production pipeline — host process spawn, named-pipe IPC, memory-mapped file image transfer, `ScannedPage` delivery. The bytes are valid Windows bitmaps with a per-page colored header, gradient body, checkerboard footer, and a "P*N*" page-number label. They open in Paint, IrfanView, GDI+, anything.
+SimpleTwain ships a synthetic scanner so you can integrate without hardware. Set `TwainSessionOptions.UseSyntheticScanner = true` and the session emits real BMP bytes (a hand-rolled 24-bit BMP encoder) through the full production pipeline — host process spawn, named-pipe IPC, memory-mapped file image transfer, `ScannedPage` delivery. The bytes are valid Windows bitmaps with a per-page colored header, gradient body, checkerboard footer, and a "P*N*" page-number label. They open in any image viewer.
 
 ```csharp
 await using var session = await TwainSession.CreateAsync(new TwainSessionOptions
 {
-    ApplicationName = "My App (Test)",
     UseSyntheticScanner = true,
 });
 // scan exactly like normal — no driver required
 ```
 
-The samples auto-fall-back to synthetic mode when no TWAIN drivers are installed, so `dotnet run --project samples/ConsoleSample` always produces output.
+The samples auto-fall-back to synthetic mode when no TWAIN drivers are installed.
 
 ## Project layout
 
 | Folder | Contents |
 |---|---|
-| [`src/SimpleTwain/`](src/SimpleTwain) | Public AnyCPU library, multi-targets `net48;net6.0-windows;net8.0-windows`. |
+| [`src/SimpleTwain/`](src/SimpleTwain) | Public AnyCPU library. Multi-targets `net48;net6.0-windows;net8.0-windows`. |
 | [`src/SimpleTwain.Native/`](src/SimpleTwain.Native) | P/Invoke types, the managed DSM, the engine, the BMP writer. |
 | [`src/SimpleTwain.Host.x86/`](src/SimpleTwain.Host.x86) | The 32-bit host exe. Embedded as a resource into `SimpleTwain.dll` at build time. |
-| [`samples/ConsoleSample/`](samples/ConsoleSample) | Smallest scan-to-disk app. Pass `--test` for synthetic mode, `--diag` for DSM diagnostics. |
+| [`samples/ConsoleSample/`](samples/ConsoleSample) | Smallest scan-to-disk app. `--test` for synthetic mode, `--diag` for DSM diagnostics. |
 | [`samples/WinFormsSample/`](samples/WinFormsSample) | Refresh + scan + preview, WinForms. |
 | [`samples/WpfSample/`](samples/WpfSample) | Same, in WPF. |
-| [`tests/SimpleTwain.Tests/`](tests/SimpleTwain.Tests) | xUnit tests including 8 end-to-end tests against the synthetic backend. |
+| [`tests/SimpleTwain.Tests/`](tests/SimpleTwain.Tests) | xUnit tests, including 8 end-to-end tests against the synthetic backend. |
 | [`docs/`](docs) | Architecture, troubleshooting, Citrix notes. |
 
 ## Building from source
@@ -183,7 +172,7 @@ dotnet build SimpleTwain.sln
 dotnet test tests/SimpleTwain.Tests/SimpleTwain.Tests.csproj
 ```
 
-The build target `EmbedHostExecutable` in [`src/SimpleTwain/SimpleTwain.csproj`](src/SimpleTwain/SimpleTwain.csproj) compiles the x86 host first and embeds its output into `SimpleTwain.dll` so we ship one NuGet, not two.
+The build target `EmbedHostExecutable` in [`src/SimpleTwain/SimpleTwain.csproj`](src/SimpleTwain/SimpleTwain.csproj) compiles the x86 host first and embeds its output into `SimpleTwain.dll`.
 
 To run the console sample against your real TWAIN scanner:
 
@@ -242,31 +231,18 @@ public class PaperJamException          : TwainException { }
 public class NoPaperException           : TwainException { }
 ```
 
-## Edge cases handled
+## Design choices worth flagging
 
-These are real defects from production scanning apps that SimpleTwain explicitly addresses. Each maps to a design decision in the code, not a footnote in the docs.
+These are deliberate decisions in the code, not aspirational features. Most of them I haven't proven against production hardware; I'm describing what the code does and why.
 
-- **Window Z-order under Citrix**: TWAIN UI brought to front via `SetForegroundWindow` + `BringWindowToTop`, with a process-tree walk to find Citrix helper processes.
-- **Duplex page numbering**: every `ScannedPage` carries `PageNumber` (1-based sheet ordinal) and `IsBackSide`.
-- **Locale-dependent string comparisons**: enum-typed public API; capability lookup uses TWAIN cap IDs (numeric), not localized strings.
-- **Driver unload/reload**: state machine reverses cleanly on every exit path including exceptions; callback pointers nulled on every `DSOpen → DSClose` transition.
-- **"Server Busy" COM dialogs**: every TWAIN call runs on a dedicated STA thread; consumer's calling thread is never blocked on a synchronous COM call.
-- **Aggregate exceptions**: bridge unwraps `AggregateException` before throwing across the IPC boundary; consumers see clean `TwainException` with a useful `InnerException`.
-- **"User context not valid"**: `TwainSession.CreateAsync` is the only entry point; all other methods throw `InvalidOperationException` if called before `CreateAsync` completes.
-- **Initial config under Citrix**: `ShowConfigurationDialogAsync` uses the DSM's built-in `MSG_USERSELECT` so it works without per-user `.ini` files.
-- **Parent HWND leakage**: SimpleTwain deliberately does not set the parent window handle on the TWAIN driver itself; the host's hidden window owns the driver and the host raises both windows after the driver opens its UI.
+- **Public API is enum-typed.** No localized strings cross the boundary. Capability lookup uses TWAIN cap IDs (numeric), so locale-dependent comparisons can't break in non-en-US locales.
+- **Out-of-process by default for x64.** Driver crashes kill the host, not the consumer.
+- **Single STA thread per scan.** TWAIN drivers expect single-threaded apartment hosting; running the DSM/DS calls on a dedicated STA thread avoids COM-marshaling weirdness and the "Server Busy" dialog that synchronous COM-on-UI triggers.
+- **State machine reversal on every exit path.** The TWAIN state machine is walked back through `CloseDS` / `CloseDSM` whether the scan completed, was cancelled, or threw — so subsequent scans don't inherit dirty driver state.
+- **Hidden window owns the driver, not the consumer's HWND.** The host parents the driver's UI to its own hidden window. After the driver pops its UI, the host raises both that hidden window and the consumer's `OwnerHwnd`, which is what `ScanRequest.OwnerHwnd` is for.
+- **`AggregateException` is unwrapped at the IPC boundary.** Consumers see clean `TwainException`s, not `AggregateException` wrapping `AggregateException` wrapping the actual cause.
 
-See [`docs/architecture.md`](docs/architecture.md) for more.
-
-## What this is not
-
-- **Not VRS.** No deskew, despeckle, blank-page detection, or any image cleanup.
-- **Not OCR.** Not barcode reading. Not patch-code detection.
-- **Not WIA.** (Possibly a sister library later.)
-- **Not Linux/macOS.** Windows only.
-- **Not ICAP.** Reserved room for it but haven't built it.
-
-If you need any of the above, you need a different library. SimpleTwain solves the "scan a document, hand me bytes" problem and stops there.
+The "Citrix-friendly Z-order" code in [`ForegroundHelper`](src/SimpleTwain.Host.x86/ForegroundHelper.cs) is written but I haven't tested it inside a real Citrix session. It does the standard `AttachThreadInput` dance plus walks Citrix-named helper processes; it should work, but treat it as untested until someone does.
 
 ## License
 
