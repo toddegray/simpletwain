@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>SimpleTwain.Samples.Wpf</RootNamespace>
+    <AssemblyName>SimpleTwain.Samples.Wpf</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SimpleTwain\SimpleTwain.csproj" />
+  </ItemGroup>
+
+</Project>

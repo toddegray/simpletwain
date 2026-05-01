@@ -1,0 +1,16 @@
+<Window x:Class="SimpleTwain.Samples.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SimpleTwain WPF Sample" Height="600" Width="900">
+  <DockPanel LastChildFill="True">
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+      <ComboBox x:Name="ScannerCombo" Width="320" Margin="0,0,8,0" />
+      <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshButton_Click" Margin="0,0,8,0" Padding="10,2" />
+      <Button x:Name="ScanButton" Content="Scan one page" Click="ScanButton_Click" Padding="10,2" />
+    </StackPanel>
+    <StatusBar DockPanel.Dock="Bottom">
+      <StatusBarItem><TextBlock x:Name="StatusText" Text="Ready" /></StatusBarItem>
+    </StatusBar>
+    <Image x:Name="PreviewImage" Stretch="Uniform" Margin="8" />
+  </DockPanel>
+</Window>

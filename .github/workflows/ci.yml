@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build & test (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore SimpleTwain.sln
+
+      - name: Build
+        run: dotnet build SimpleTwain.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/SimpleTwain.Tests/SimpleTwain.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Pack
+        run: dotnet pack src/SimpleTwain/SimpleTwain.csproj -c Release --no-build -o ./artifacts
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleTwain.nupkg
+          path: ./artifacts/*.nupkg

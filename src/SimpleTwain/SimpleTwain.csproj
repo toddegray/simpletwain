@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net48;net6.0-windows;net8.0-windows</TargetFrameworks>
+    <RootNamespace>SimpleTwain</RootNamespace>
+    <AssemblyName>SimpleTwain</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageId>SimpleTwain</PackageId>
+    <Description>A modern, MIT-licensed C# wrapper around TWAIN that replaces commercial libraries like PixTools/Kofax VRS for the 80% case. One NuGet, one API, async/await native, x64-friendly.</Description>
+    <PackageTags>twain;scanner;scanning;imaging;pixtools;vrs;kofax</PackageTags>
+    <IncludeBuildOutput>true</IncludeBuildOutput>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
+    <PackageReference Include="System.Threading.Channels" Version="6.0.0" />
+    <PackageReference Include="System.Text.Json" Version="6.0.10" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="6.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0-windows' or '$(TargetFramework)' == 'net8.0-windows'">
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.4" />
+    <ProjectReference Include="..\SimpleTwain.Native\SimpleTwain.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SimpleTwain.Tests" />
+  </ItemGroup>
+
+  <!-- Host is net48-only and produces an exe consumed at runtime. We force
+       the consuming TFM here to net48 so multi-targeting this library
+       doesn't make MSBuild try to evaluate the host for net6/net8. -->
+  <ItemGroup>
+    <ProjectReference Include="..\SimpleTwain.Host.x86\SimpleTwain.Host.x86.csproj"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      SetTargetFramework="TargetFramework=net48"
+                      Private="false"
+                      UndefineProperties="TargetFramework" />
+  </ItemGroup>
+
+  <!-- After the host is built, embed its output (exe + dependencies) into
+       this assembly. The library extracts these to
+       %LOCALAPPDATA%\SimpleTwain\host\<version>\ on first use so we ship a
+       single NuGet.
+
+       We explicitly invoke MSBuild on the host project here because
+       ProjectReference build ordering doesn't guarantee the host's bin
+       output is on disk by the time *this* TFM's CoreCompile starts. The
+       <MSBuild> task is idempotent (no-ops if already up to date). -->
+  <Target Name="EmbedHostExecutable" BeforeTargets="CoreCompile;BeforeBuild;PrepareResources">
+    <MSBuild Projects="..\SimpleTwain.Host.x86\SimpleTwain.Host.x86.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);TargetFramework=net48"
+             RemoveProperties="TargetFramework;RuntimeIdentifier" />
+
+    <PropertyGroup>
+      <_HostOutputDir>$(MSBuildThisFileDirectory)..\SimpleTwain.Host.x86\bin\$(Configuration)\net48\</_HostOutputDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_HostBinary Include="$(_HostOutputDir)*.exe" />
+      <_HostBinary Include="$(_HostOutputDir)*.dll" />
+      <_HostBinary Include="$(_HostOutputDir)*.exe.config" />
+      <EmbeddedResource Include="@(_HostBinary)">
+        <LogicalName>SimpleTwain.HostBinaries.%(Filename)%(Extension)</LogicalName>
+        <Visible>false</Visible>
+      </EmbeddedResource>
+    </ItemGroup>
+
+    <Message Importance="high" Text="SimpleTwain: embedding host binary @(_HostBinary->'%(Filename)%(Extension)', ', ')" />
+  </Target>
+
+</Project>

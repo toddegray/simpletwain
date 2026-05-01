@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RootNamespace>SimpleTwain.Samples.Console</RootNamespace>
+    <AssemblyName>SimpleTwain.Samples.Console</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SimpleTwain\SimpleTwain.csproj" />
+    <ProjectReference Include="..\..\src\SimpleTwain.Native\SimpleTwain.Native.csproj" />
+  </ItemGroup>
+
+</Project>
